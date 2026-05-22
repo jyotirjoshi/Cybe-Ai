@@ -1,0 +1,74 @@
+# Prometheus Alert Rules for TruthShield
+groups:
+  - name: truthshield_alerts
+    interval: 30s
+    rules:
+      # High error rate
+      - alert: HighInferenceErrorRate
+        expr: rate(truthshield_inference_errors_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High AI inference error rate"
+          description: "Error rate is {{ $value }} errors/sec for {{ $labels.engine }}"
+
+      # Slow inference
+      - alert: SlowInference
+        expr: histogram_quantile(0.95, rate(truthshield_inference_duration_seconds_bucket[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow AI inference detected"
+          description: "95th percentile inference time is {{ $value }}s for {{ $labels.engine }}"
+
+      # High CPU usage
+      - alert: HighCPUUsage
+        expr: truthshield_cpu_utilization_percent > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU utilization"
+          description: "CPU usage is {{ $value }}%"
+
+      # High memory usage
+      - alert: HighMemoryUsage
+        expr: truthshield_memory_used_bytes / (1024*1024*1024) > 8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage"
+          description: "Memory usage is {{ $value }}GB"
+
+      # GPU memory exhaustion
+      - alert: GPUMemoryExhaustion
+        expr: truthshield_gpu_memory_used_bytes / (1024*1024*1024) > 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GPU memory near exhaustion"
+          description: "GPU {{ $labels.gpu_id }} memory usage is {{ $value }}GB"
+
+      # Large queue backlog
+      - alert: LargeQueueBacklog
+        expr: truthshield_queue_size > 100
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Large task queue backlog"
+          description: "Queue {{ $labels.queue_name }} has {{ $value }} pending tasks"
+
+      # No active workers
+      - alert: NoActiveWorkers
+        expr: truthshield_active_workers == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No active Celery workers"
+          description: "All workers are down or unavailable"

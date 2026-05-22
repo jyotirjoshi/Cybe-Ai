@@ -1,0 +1,121 @@
+version: '3.8'
+
+services:
+  # Redis for Celery task queue
+  redis:
+    image: redis:7-alpine
+    container_name: truthshield-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - truthshield-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # PostgreSQL database (production-ready)
+  postgres:
+    image: postgres:15-alpine
+    container_name: truthshield-postgres
+    environment:
+      POSTGRES_DB: truthshield
+      POSTGRES_USER: truthshield
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - truthshield-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U truthshield"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # TruthShield API Orchestrator
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: truthshield-api
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://truthshield:${POSTGRES_PASSWORD:-changeme}@postgres:5432/truthshield
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=${SECRET_KEY:-your-secret-key-change-in-production}
+    volumes:
+      - ./truthshield:/app/truthshield
+      - uploads:/app/uploads
+      - models:/app/models
+    depends_on:
+      - redis
+      - postgres
+    networks:
+      - truthshield-network
+    command: uvicorn truthshield.orchestrator.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Celery Worker for AI processing
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: truthshield-worker
+    environment:
+      - DATABASE_URL=postgresql://truthshield:${POSTGRES_PASSWORD:-changeme}@postgres:5432/truthshield
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./truthshield:/app/truthshield
+      - uploads:/app/uploads
+      - models:/app/models
+    depends_on:
+      - redis
+      - postgres
+    networks:
+      - truthshield-network
+    command: celery -A truthshield.tasks.celery_app.celery_app worker --loglevel=info --concurrency=4
+
+  # Prometheus for monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: truthshield-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    networks:
+      - truthshield-network
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+
+  # Grafana for visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: truthshield-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - truthshield-network
+
+networks:
+  truthshield-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  uploads:
+  models:
+  prometheus-data:
+  grafana-data:
